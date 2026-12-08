@@ -288,6 +288,18 @@
         item.representedObject = location[@"code"];
     }
     placesItem.submenu = places;
+    NSMenuItem *editItem = [[NSMenuItem alloc] initWithTitle:DBUIString(@"menu.edit")
+                                                      action:NULL
+                                               keyEquivalent:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:DBUIString(@"menu.edit")];
+    [edit addItemWithTitle:DBUIString(@"menu.cut") action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:DBUIString(@"menu.copy") action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:DBUIString(@"menu.paste") action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:DBUIString(@"menu.selectAll")
+                    action:@selector(selectAll:)
+             keyEquivalent:@"a"];
+    editItem.submenu = edit;
+    [bar addItem:editItem];
     [bar addItem:placesItem];
     NSMenuItem *viewItem = [[NSMenuItem alloc] initWithTitle:DBUIString(@"menu.view")
                                                       action:NULL

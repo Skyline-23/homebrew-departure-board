@@ -50,6 +50,8 @@ static NSTimeInterval nextSettingsCheck;
                 error:(NSError **)error {
 
     NSMutableDictionary *saved = [settings mutableCopy];
+    apiKey =
+        [apiKey stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     [saved removeObjectForKey:@"gatewayURL"];
     [saved removeObjectForKey:@"hasAccessToken"];
 

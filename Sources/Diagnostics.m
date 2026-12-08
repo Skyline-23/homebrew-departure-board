@@ -8,7 +8,8 @@ NSDictionary *DBDiagnosticFields(NSDictionary *fields) {
     dispatch_once(&once, ^{
         allowed = [NSSet setWithArray:@[
             @"airport", @"state", @"mode", @"status", @"count", @"elapsedMs", @"retrySeconds",
-            @"errorCode", @"errorDomain", @"preview", @"version", @"view", @"cacheAgeSeconds"
+            @"errorCode", @"errorDomain", @"preview", @"version", @"view", @"cacheAgeSeconds",
+            @"quotaLimit", @"quotaRemaining"
         ]];
     });
     NSMutableDictionary *result = NSMutableDictionary.new;

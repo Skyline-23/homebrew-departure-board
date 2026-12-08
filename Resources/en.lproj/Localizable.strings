@@ -238,7 +238,7 @@
 
 "settings.apiSubscriptionRequired" = "Flight data: this airport is not available with the current subscription.";
 
-"settings.apiRateLimited" = "Flight API limit reached. The last received flights remain available.";
+"settings.apiRateLimited" = "The provider returned HTTP 429. Check the current subscription quota in RapidAPI, or check the connection again after a minute.";
 
 "column.terminalGate" = "Terminal / Gate";
 "data.selectAirport" = "Select an airport in Settings.";
@@ -251,3 +251,16 @@
 "settings.subtitle" = "Wallpaper and screen saver";
 
 "menu.checkUpdates" = "Check for Updates…";
+
+"menu.edit" = "Edit";
+"menu.cut" = "Cut";
+"menu.copy" = "Copy";
+"menu.paste" = "Paste";
+"menu.selectAll" = "Select All";
+"settings.checkConnection" = "Save key and check connection";
+"settings.checkingConnection" = "Checking the saved API key…";
+"settings.connectionSucceeded" = "Connection successful. Live flights have been refreshed.";
+"settings.connectionBusy" = "A flight request is already running. Try again shortly.";
+"settings.connectionCooldown" = "The connection was just checked. Wait one minute before trying again.";
+"settings.apiUnitsExhausted" = "API units: 0 of %@ remaining. Provider reset: %@. Request-count quota is separate.";
+"settings.apiQuotaExhausted" = "Provider quota: 0 of %@ remaining. Provider reset: %@.";
