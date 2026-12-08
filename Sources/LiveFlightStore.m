@@ -547,6 +547,68 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
     return [[self retryStateForAirport:airport credential:nil][@"status"] integerValue];
 }
 
++ (NSDictionary *)quotaMetadataFromResponse:(NSHTTPURLResponse *)response {
+
+    for (NSString *name in @[ @"api-units", @"requests" ]) {
+        NSString *prefix = [@"x-ratelimit-" stringByAppendingString:name];
+        NSString *remaining =
+            [response valueForHTTPHeaderField:[prefix stringByAppendingString:@"-remaining"]];
+        NSScanner *scanner = [NSScanner scannerWithString:remaining ?: @""];
+        double available = 0;
+
+        if (![scanner scanDouble:&available] || !scanner.isAtEnd || available != 0) {
+            continue;
+        }
+        NSMutableDictionary *quota = [@{@"quotaName" : name, @"quotaRemaining" : @0} mutableCopy];
+        NSString *limit =
+            [response valueForHTTPHeaderField:[prefix stringByAppendingString:@"-limit"]];
+
+        if (limit.length) {
+            quota[@"quotaLimit"] = @(limit.doubleValue);
+        }
+        double reset = [[response
+            valueForHTTPHeaderField:[prefix stringByAppendingString:@"-reset"]] doubleValue];
+
+        if (isfinite(reset) && reset > 0) {
+            quota[@"quotaResetAt"] = reset > 1000000000
+                                         ? [NSDate dateWithTimeIntervalSince1970:reset]
+                                         : [NSDate dateWithTimeIntervalSinceNow:reset];
+        }
+        return quota;
+    }
+    return @{};
+}
+
++ (NSString *)failureDescriptionForAirport:(NSString *)airport {
+
+    NSDictionary *state = [self retryStateForAirport:airport credential:nil];
+
+    if (!state) {
+        return @"";
+    }
+    NSInteger status = [state[@"status"] integerValue];
+
+    if (status == 401 || status == 403) {
+        return DBUIString(status == 401 ? @"settings.apiAuthenticationFailed"
+                                        : @"settings.apiSubscriptionRequired");
+    }
+
+    if (status != 429) {
+        return DBUIString(@"data.unavailable");
+    }
+    NSDate *reset = state[@"quotaResetAt"];
+
+    if ([reset isKindOfClass:NSDate.class] && state[@"quotaLimit"]) {
+        NSString *time = [NSDateFormatter localizedStringFromDate:reset
+                                                        dateStyle:NSDateFormatterMediumStyle
+                                                        timeStyle:NSDateFormatterShortStyle];
+        NSString *key = [state[@"quotaName"] isEqual:@"api-units"] ? @"settings.apiUnitsExhausted"
+                                                                   : @"settings.apiQuotaExhausted";
+        return [NSString stringWithFormat:DBUIString(key), state[@"quotaLimit"], time];
+    }
+    return DBUIString(@"settings.apiRateLimited");
+}
+
 + (DBFlightAvailability)availabilityForAirport:(NSString *)airport {
 
     NSString *path = [self cacheURLForAirport:airport].path;
@@ -598,6 +660,16 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
 
 + (BOOL)refreshAirport:(NSString *)airport error:(NSError **)error {
 
+    return [self refreshAirport:airport validation:NO error:error];
+}
+
++ (BOOL)validateAPIKeyForAirport:(NSString *)airport error:(NSError **)error {
+
+    return [self refreshAirport:airport validation:YES error:error];
+}
+
++ (BOOL)refreshAirport:(NSString *)airport validation:(BOOL)validation error:(NSError **)error {
+
     if (![DBLocation(airport)[@"kind"] isEqual:@"airport"]) {
         return YES;
     }
@@ -614,7 +686,16 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
 
     if (flock(providerLock, LOCK_EX | LOCK_NB) != 0) {
         close(providerLock);
-        return YES;
+
+        if (validation && error) {
+            *error = [NSError
+                errorWithDomain:DBDefaultsDomain
+                           code:3
+                       userInfo:@{
+                           NSLocalizedDescriptionKey : DBUIString(@"settings.connectionBusy")
+                       }];
+        }
+        return !validation;
     }
     int lock = open(lockPath.fileSystemRepresentation, O_CREAT | O_RDWR, 0600);
 
@@ -633,7 +714,8 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
         return YES;
     }
     @try {
-        return [self refreshLockedAirport:airport error:error];
+        return validation ? [self refreshLockedAirport:airport validation:YES error:error]
+                          : [self refreshLockedAirport:airport error:error];
     } @finally {
         flock(lock, LOCK_UN);
         close(lock);
@@ -682,6 +764,7 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
         @"failures" : @(failures),
         @"status" : @(status),
         @"credential" : credential ?: @"",
+        @"checkedAt" : NSDate.date,
         @"retryAt" : [NSDate dateWithTimeIntervalSinceNow:delay]
     } writeToFile:path
         atomically:YES];
@@ -691,12 +774,19 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
 
 + (BOOL)refreshLockedAirport:(NSString *)airport error:(NSError **)error {
 
+    return [self refreshLockedAirport:airport validation:NO error:error];
+}
+
++ (BOOL)refreshLockedAirport:(NSString *)airport
+                  validation:(BOOL)validation
+                       error:(NSError **)error {
+
     NSDictionary *cached = [self cachedSnapshotForAirport:airport];
     NSDate *fetched = [self dateFromISO:cached[@"fetchedAt"]];
     NSTimeInterval interval =
         MAX(60, [(DBSettingsStore.settings[@"refreshInterval"] ?: @300) doubleValue]);
 
-    if (fetched && [NSDate.date timeIntervalSinceDate:fetched] < interval &&
+    if (!validation && fetched && [NSDate.date timeIntervalSinceDate:fetched] < interval &&
         [cached[@"formatVersion"] integerValue] >= 3) {
         DBDiagnosticEvent(@"data", @"flight.refresh_skipped",
                           @{@"airport" : airport, @"state" : @"fresh_cache"});
@@ -708,12 +798,35 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
     NSString *credential = CredentialFingerprint(key);
     NSDictionary *retry = [self retryStateForAirport:airport credential:credential];
 
-    if (retry) {
+    if (validation) {
+        NSString *validationPath = [retryPath.stringByDeletingLastPathComponent
+            stringByAppendingPathComponent:@"provider.validation.plist"];
+        NSDictionary *previous = [NSDictionary dictionaryWithContentsOfFile:validationPath];
+        NSDate *checkedAt = previous[@"checkedAt"];
+
+        if ([previous[@"credential"] isEqual:credential] &&
+            [checkedAt isKindOfClass:NSDate.class] && checkedAt.timeIntervalSinceNow > -60) {
+            if (error) {
+                *error = [NSError errorWithDomain:DBDefaultsDomain
+                                             code:3
+                                         userInfo:@{
+                                             NSLocalizedDescriptionKey :
+                                                 DBUIString(@"settings.connectionCooldown")
+                                         }];
+            }
+            return NO;
+        }
+        [@{@"credential" : credential, @"checkedAt" : NSDate.date} writeToFile:validationPath
+                                                                    atomically:YES];
+    }
+
+    if (retry && !validation) {
         DBDiagnosticEvent(@"data", @"flight.refresh_skipped", @{
             @"airport" : airport,
             @"state" : @"backoff",
             @"retrySeconds" : @([retry[@"retryAt"] timeIntervalSinceNow])
         });
+
         return YES;
     }
 
@@ -768,6 +881,14 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
     NSInteger status = [(NSHTTPURLResponse *)response statusCode];
 
     if (failure || status != 200) {
+        NSDictionary *quota = [self quotaMetadataFromResponse:(NSHTTPURLResponse *)response];
+        NSDate *reset = quota[@"quotaResetAt"];
+        NSString *retryAfter =
+            [(NSHTTPURLResponse *)response valueForHTTPHeaderField:@"Retry-After"];
+
+        if (status == 429 && reset.timeIntervalSinceNow > 0) {
+            retryAfter = [NSString stringWithFormat:@"%.0f", ceil(reset.timeIntervalSinceNow)];
+        }
         DBDiagnosticEvent(@"data", @"flight.request_failed", @{
             @"airport" : airport,
             @"status" : @(status),
@@ -776,9 +897,27 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
         });
         [self recordFailureForAirport:airport
                                status:status
-                           retryAfter:[(NSHTTPURLResponse *)response
-                                          valueForHTTPHeaderField:@"Retry-After"]
+                           retryAfter:retryAfter
                            credential:credential];
+        NSString *statePath = [retryPath.stringByDeletingLastPathComponent
+            stringByAppendingPathComponent:@"provider.retry.plist"];
+        NSMutableDictionary *state =
+            [[NSDictionary dictionaryWithContentsOfFile:statePath] mutableCopy];
+
+        if (state && [state[@"credential"] isEqual:credential]) {
+            [state addEntriesFromDictionary:quota];
+            state[@"checkedAt"] = NSDate.date;
+            [state writeToFile:statePath atomically:YES];
+        }
+
+        if (quota.count) {
+            DBDiagnosticEvent(@"data", @"flight.quota_exhausted", @{
+                @"airport" : airport,
+                @"quotaLimit" : quota[@"quotaLimit"] ?: @0,
+                @"quotaRemaining" : @0,
+                @"retrySeconds" : @(MAX(0, reset.timeIntervalSinceNow))
+            });
+        }
 
         if (error) {
             *error =

@@ -34,6 +34,7 @@
 @property(nonatomic) NSInteger calls;
 @property(nonatomic) NSInteger status;
 @property(nonatomic, copy) NSString *retryAfter;
+@property(nonatomic, copy) NSDictionary *quotaHeaders;
 - (id)dataTaskWithRequest:(NSURLRequest *)request
         completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completion;
 @end
@@ -44,11 +45,12 @@
 
     self.calls++;
     DBFixtureTask *task = DBFixtureTask.new;
-    NSHTTPURLResponse *response =
-        [[NSHTTPURLResponse alloc] initWithURL:request.URL
-                                    statusCode:self.status
-                                   HTTPVersion:@"HTTP/1.1"
-                                  headerFields:@{@"Retry-After" : self.retryAfter ?: @"7200"}];
+    NSMutableDictionary *headers = [@{@"Retry-After" : self.retryAfter ?: @"7200"} mutableCopy];
+    [headers addEntriesFromDictionary:self.quotaHeaders ?: @{}];
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:request.URL
+                                                              statusCode:self.status
+                                                             HTTPVersion:@"HTTP/1.1"
+                                                            headerFields:headers];
     task.complete = ^{
         completion([@"{\"departures\":[]}" dataUsingEncoding:NSUTF8StringEncoding], response, nil);
     };
@@ -118,6 +120,43 @@ static BOOL VerifyProviderRequestCoalescing(Class store) {
                     "1 request\n",
                     (long)status.integerValue);
         }
+        key = @"quota-fixture-key";
+        session.status = 429;
+        session.quotaHeaders = @{
+            @"x-ratelimit-api-units-limit" : @"400",
+            @"x-ratelimit-api-units-remaining" : @"0",
+            @"x-ratelimit-api-units-reset" : @"96696",
+            @"x-ratelimit-requests-remaining" : @"1400"
+        };
+        [store validateAPIKeyForAirport:@"HND" error:NULL];
+        NSString *statePath = [directory stringByAppendingPathComponent:@"provider.retry.plist"];
+        NSMutableDictionary *state =
+            [[NSDictionary dictionaryWithContentsOfFile:statePath] mutableCopy];
+        passed &= [state[@"quotaLimit"] integerValue] == 400;
+        passed &= [state[@"quotaRemaining"] integerValue] == 0;
+        passed &= [state[@"retryAt"] timeIntervalSinceNow] > 96000;
+        passed &= [[store failureDescriptionForAirport:@"HND"] containsString:@"400"];
+        NSInteger before = session.calls;
+        [store validateAPIKeyForAirport:@"HND" error:NULL];
+        passed &= session.calls == before;
+        [state removeObjectForKey:@"checkedAt"];
+        [state writeToFile:statePath atomically:YES];
+        NSString *validationPath =
+            [directory stringByAppendingPathComponent:@"provider.validation.plist"];
+        NSMutableDictionary *validation =
+            [[NSDictionary dictionaryWithContentsOfFile:validationPath] mutableCopy];
+        validation[@"checkedAt"] = [NSDate dateWithTimeIntervalSinceNow:-61];
+        [validation writeToFile:validationPath atomically:YES];
+        session.status = 200;
+        session.quotaHeaders = nil;
+        passed &= [store validateAPIKeyForAirport:@"HND" error:NULL];
+        passed &= session.calls == before + 1;
+        passed &= [store failureDescriptionForAirport:@"HND"].length == 0;
+        NSError *cooldownError = nil;
+        passed &= ![store validateAPIKeyForAirport:@"HND" error:&cooldownError];
+        passed &= cooldownError.code == 3 && session.calls == before + 1;
+        puts("macOS quota fixture: unit limit, provider reset, validation cooldown and recovery "
+             "passed");
     } @finally {
         method_setImplementation(pathMethod, oldPath);
         method_setImplementation(keyMethod, oldKey);
@@ -126,6 +165,62 @@ static BOOL VerifyProviderRequestCoalescing(Class store) {
         imp_removeBlock(keyMock);
         imp_removeBlock(sessionMock);
         [NSFileManager.defaultManager removeItemAtPath:directory error:NULL];
+    }
+    return passed;
+}
+
+static BOOL VerifyAPIKeyShortcuts(NSSecureTextField *field) {
+
+    // Redirect only this test's paste operation; never touch the user's clipboard.
+    NSPasteboard *clipboard = [NSPasteboard pasteboardWithUniqueName];
+    [clipboard setString:@"fixture-pasted-key" forType:NSPasteboardTypeString];
+    Method method = class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard));
+    IMP original = method_getImplementation(method);
+    IMP fixture = imp_implementationWithBlock(^NSPasteboard *(id receiver) {
+        return clipboard;
+    });
+    method_setImplementation(method, fixture);
+    BOOL passed = NO;
+    @try {
+        field.stringValue = @"••••••••••••";
+        [field selectText:nil];
+        NSText *editor = field.currentEditor;
+        editor.selectedRange = NSMakeRange(editor.string.length, 0);
+        NSEvent *paste = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                          location:NSZeroPoint
+                                     modifierFlags:NSEventModifierFlagCommand
+                                         timestamp:0
+                                      windowNumber:field.window.windowNumber
+                                           context:nil
+                                        characters:@"v"
+                       charactersIgnoringModifiers:@"v"
+                                         isARepeat:NO
+                                           keyCode:9];
+        BOOL handledPaste = [field.window performKeyEquivalent:paste];
+        passed = handledPaste && [editor.string isEqual:@"fixture-pasted-key"];
+
+        if (!passed) {
+            fprintf(stderr, "Paste check: class=%s editor=%d handled=%d length=%lu\n",
+                    NSStringFromClass(field.class).UTF8String, editor != nil, handledPaste,
+                    (unsigned long)editor.string.length);
+        }
+        NSEvent *select = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                           location:NSZeroPoint
+                                      modifierFlags:NSEventModifierFlagCommand
+                                          timestamp:0
+                                       windowNumber:field.window.windowNumber
+                                            context:nil
+                                         characters:@"a"
+                        charactersIgnoringModifiers:@"a"
+                                          isARepeat:NO
+                                            keyCode:0];
+        passed &= [field.window performKeyEquivalent:select] &&
+                  editor.selectedRange.length == editor.string.length;
+        [field.window makeFirstResponder:nil];
+    } @finally {
+        method_setImplementation(method, original);
+        imp_removeBlock(fixture);
+        [clipboard releaseGlobally];
     }
     return passed;
 }
@@ -664,6 +759,11 @@ int main(int argc, const char *argv[]) {
 
         if (!token.enabled || !token.editable || !token.selectable ||
             !token.acceptsFirstResponder) {
+            return 1;
+        }
+
+        if (!VerifyAPIKeyShortcuts(token)) {
+            fprintf(stderr, "API key paste/select-all shortcuts failed.\n");
             return 1;
         }
 

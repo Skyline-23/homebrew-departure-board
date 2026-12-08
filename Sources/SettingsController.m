@@ -6,6 +6,55 @@
 #import "LiveFlightStore.h"
 #import "SettingsStore.h"
 
+// Secure fields also live inside the system screen-saver host, whose menu may
+// not provide Edit commands. Route the editing shortcuts to its field editor.
+@interface DBAPIKeyField : NSSecureTextField
+@end
+
+@implementation DBAPIKeyField
+
+- (void)textDidBeginEditing:(NSNotification *)notification {
+
+    [super textDidBeginEditing:notification];
+
+    if ([self.stringValue isEqual:DBStoredAPIKeyMask]) {
+        [self.currentEditor selectAll:nil];
+    }
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+
+    NSEventModifierFlags modifiers =
+        event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    NSText *editor = self.currentEditor;
+
+    if (editor && (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                NSEventModifierFlagOption)) == NSEventModifierFlagCommand) {
+        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+
+        if ([key isEqual:@"a"]) {
+            [editor selectAll:nil];
+            return YES;
+        }
+
+        if ([key isEqual:@"v"]) {
+            if ([editor.string isEqual:DBStoredAPIKeyMask]) {
+                [editor selectAll:nil];
+            }
+            [editor paste:nil];
+            return YES;
+        }
+
+        if ([key isEqual:@"x"]) {
+            [editor cut:nil];
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+
+@end
+
 @interface DBSettingsDocumentView : NSView
 @end
 
@@ -223,7 +272,7 @@ static NSView *DBSettingsGroup(NSString *heading, NSView *body) {
     source.tag = 203;
     [source addItemsWithTitles:@[ DBUIString(@"data.live"), DBUIString(@"data.sample") ]];
     [source selectItemAtIndex:self.useSampleData ? 1 : 0];
-    NSSecureTextField *apiKey = [[NSSecureTextField alloc] initWithFrame:NSZeroRect];
+    NSSecureTextField *apiKey = [[DBAPIKeyField alloc] initWithFrame:NSZeroRect];
     apiKey.tag = 202;
     apiKey.placeholderString = DBUIString(@"settings.apiKeyHint");
     BOOL keySaved = [saved[@"hasAPIKey"] boolValue];
@@ -256,16 +305,35 @@ static NSView *DBSettingsGroup(NSString *heading, NSView *body) {
         : issue            ? DBUIString(issue)
                 : [NSString stringWithFormat:DBUIString(@"settings.lastUpdate"), updated]);
     lastUpdate.textColor = issue ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
+    lastUpdate.tag = 211;
+    lastUpdate.maximumNumberOfLines = 0;
+    lastUpdate.lineBreakMode = NSLineBreakByWordWrapping;
+    lastUpdate.preferredMaxLayoutWidth = width - 236;
+    [lastUpdate setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                         forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSString *failureDescription = [LiveFlightStore failureDescriptionForAirport:self.locationCode];
+
+    if (failureDescription.length && !self.useSampleData) {
+        lastUpdate.stringValue = failureDescription;
+    }
+    NSButton *check = [NSButton buttonWithTitle:DBUIString(@"settings.checkConnection")
+                                         target:self
+                                         action:@selector(checkAPIConnection:)];
+    check.tag = 212;
     NSTextField *keyNote =
         DBSettingsLabel(DBUIString(keySaved ? @"settings.apiKeySaved" : @"settings.apiKeyMissing"));
-    NSView *dataGroup =
-        DBSettingsGroup(DBUIString(@"settings.groupData"), DBSettingsGrid(@[
-                            DBSettingsRow(DBUIString(@"settings.data"), source),
-                            DBSettingsRow(DBUIString(@"settings.apiKey"), apiKey),
-                            DBSettingsRow(DBUIString(@"settings.refresh"), refresh),
-                            DBSettingsRow(DBUIString(@"settings.provider"), provider),
-                            DBSettingsRow(@"", lastUpdate), DBSettingsRow(@"", keyNote)
-                        ]));
+    keyNote.maximumNumberOfLines = 0;
+    keyNote.preferredMaxLayoutWidth = width - 236;
+    [keyNote setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSView *dataGroup = DBSettingsGroup(
+        DBUIString(@"settings.groupData"), DBSettingsGrid(@[
+            DBSettingsRow(DBUIString(@"settings.data"), source),
+            DBSettingsRow(DBUIString(@"settings.apiKey"), apiKey),
+            DBSettingsRow(DBUIString(@"settings.refresh"), refresh),
+            DBSettingsRow(DBUIString(@"settings.provider"), provider),
+            DBSettingsRow(@"", lastUpdate), DBSettingsRow(@"", keyNote), DBSettingsRow(@"", check)
+        ]));
 
     NSImageView *icon =
         [NSImageView imageViewWithImage:[NSImage imageNamed:NSImageNameApplicationIcon]];
@@ -353,6 +421,41 @@ static NSView *DBSettingsGroup(NSString *heading, NSView *body) {
 - (void)openInstallationGuide:(id)sender {
 
     DBOpenInstallationGuide([NSBundle bundleForClass:self.class]);
+}
+
+- (void)checkAPIConnection:(NSButton *)button {
+
+    NSWindow *window = button.window;
+    NSTextField *field = [window.contentView viewWithTag:202];
+    NSTextField *status = [window.contentView viewWithTag:211];
+    NSString *key = field.stringValue;
+    NSString *airport =
+        [(NSPopUpButton *)[window.contentView viewWithTag:101] selectedItem].representedObject;
+    NSError *error = nil;
+
+    if (![DBSettingsStore saveSettings:DBSettingsStore.settings
+                     replacementAPIKey:key
+                                 error:&error]) {
+        status.stringValue = error.localizedDescription;
+        return;
+    }
+    field.stringValue =
+        [DBSettingsStore.settings[@"hasAPIKey"] boolValue] ? DBStoredAPIKeyMask : @"";
+    button.enabled = NO;
+    status.stringValue = DBUIString(@"settings.checkingConnection");
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *failure = nil;
+        BOOL success = [LiveFlightStore validateAPIKeyForAirport:airport error:&failure];
+        NSString *description = [LiveFlightStore failureDescriptionForAirport:airport];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            button.enabled = YES;
+            status.textColor = success ? NSColor.secondaryLabelColor : NSColor.systemOrangeColor;
+            status.stringValue = success ? DBUIString(@"settings.connectionSucceeded")
+                : failure.code == 3 ? failure.localizedDescription
+                : description.length ? description : failure.localizedDescription ?: DBUIString(@"data.unavailable");
+            [self reloadSettings];
+        });
+    });
 }
 
 - (void)applySettingsFromWindow:(NSWindow *)window completion:(void (^)(BOOL saved))completion {

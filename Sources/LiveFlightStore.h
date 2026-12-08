@@ -17,6 +17,8 @@ typedef NS_ENUM(NSInteger, DBFlightAvailability) {
 + (NSInteger)refreshFailureStatusForAirport:(NSString *)airport;
 + (BOOL)refreshWithError:(NSError **)error;
 + (BOOL)refreshAirport:(NSString *)airport error:(NSError **)error;
++ (BOOL)validateAPIKeyForAirport:(NSString *)airport error:(NSError **)error;
++ (NSString *)failureDescriptionForAirport:(NSString *)airport;
 + (NSDictionary *)normalizeDepartures:(NSDictionary *)payload airport:(NSString *)airport;
 + (void)refreshInBackground;
 + (BOOL)saveAPIKey:(NSString *)apiKey error:(NSError **)error;

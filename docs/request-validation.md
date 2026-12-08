@@ -16,4 +16,12 @@ Run the native fixtures with `script/validate.sh`, and Windows fixtures with `do
 
 The provider-wide lock serializes cache refresh attempts from the app, screen saver and background helper. Retry metadata is scoped to a SHA-256 credential fingerprint and contains no API key. Successful fetches clear failed retry state. New installs default to a five-minute refresh interval; saved interval choices are preserved. Rendering, language changes, page transitions and codeshare rotation reuse cached flights.
 
-A resident tray/menu-bar app only initiates periodic refresh while a preview, settings window or live wallpaper is active. Normal retry scheduling follows provider errors and `Retry-After`; it is not a client quota budget. No account request limit, remaining-quota estimate, billing-cycle setting or quota-based shutdown was added.
+A resident tray/menu-bar app only initiates periodic refresh while a preview, settings window or live wallpaper is active. Normal retry scheduling follows provider errors and `Retry-After`; it is not a client quota budget. No estimated account budget or configurable billing cycle is applied.
+
+## API-key recovery checks — 2026-12-08
+
+The macOS settings panel supports paste and select-all without an Edit menu in the host. Tests route key events through the panel using an isolated pasteboard; no real credential or system clipboard is changed.
+
+For HTTP 429, exhausted `api-units` and `requests` counters are read separately. The provider reset time is displayed and used for automatic backoff. A remaining request allowance does not imply remaining API units. The app does not infer a calendar-month reset.
+
+The explicit connection check can bypass old failure backoff. Its one-minute cooldown is stored separately from failures and applies after successful checks as well. Tests cover older retry records without timestamps, quota resets, and recovery; these fixtures do not consume provider requests.
