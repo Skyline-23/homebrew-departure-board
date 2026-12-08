@@ -451,6 +451,7 @@ static NSView *DBSettingsGroup(NSString *heading, NSView *body) {
             button.enabled = YES;
             status.textColor = success ? NSColor.secondaryLabelColor : NSColor.systemOrangeColor;
             status.stringValue = success ? DBUIString(@"settings.connectionSucceeded")
+                : failure.code == 3 ? failure.localizedDescription
                 : description.length ? description : failure.localizedDescription ?: DBUIString(@"data.unavailable");
             [self reloadSettings];
         });

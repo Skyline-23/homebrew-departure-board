@@ -139,13 +139,22 @@ static BOOL VerifyProviderRequestCoalescing(Class store) {
         NSInteger before = session.calls;
         [store validateAPIKeyForAirport:@"HND" error:NULL];
         passed &= session.calls == before;
-        state[@"checkedAt"] = [NSDate dateWithTimeIntervalSinceNow:-61];
+        [state removeObjectForKey:@"checkedAt"];
         [state writeToFile:statePath atomically:YES];
+        NSString *validationPath =
+            [directory stringByAppendingPathComponent:@"provider.validation.plist"];
+        NSMutableDictionary *validation =
+            [[NSDictionary dictionaryWithContentsOfFile:validationPath] mutableCopy];
+        validation[@"checkedAt"] = [NSDate dateWithTimeIntervalSinceNow:-61];
+        [validation writeToFile:validationPath atomically:YES];
         session.status = 200;
         session.quotaHeaders = nil;
         passed &= [store validateAPIKeyForAirport:@"HND" error:NULL];
         passed &= session.calls == before + 1;
         passed &= [store failureDescriptionForAirport:@"HND"].length == 0;
+        NSError *cooldownError = nil;
+        passed &= ![store validateAPIKeyForAirport:@"HND" error:&cooldownError];
+        passed &= cooldownError.code == 3 && session.calls == before + 1;
         puts("macOS quota fixture: unit limit, provider reset, validation cooldown and recovery "
              "passed");
     } @finally {

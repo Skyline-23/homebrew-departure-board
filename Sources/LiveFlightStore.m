@@ -764,6 +764,7 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
         @"failures" : @(failures),
         @"status" : @(status),
         @"credential" : credential ?: @"",
+        @"checkedAt" : NSDate.date,
         @"retryAt" : [NSDate dateWithTimeIntervalSinceNow:delay]
     } writeToFile:path
         atomically:YES];
@@ -797,22 +798,36 @@ static void MergeFlightVariants(NSMutableDictionary *flight, NSDictionary *alias
     NSString *credential = CredentialFingerprint(key);
     NSDictionary *retry = [self retryStateForAirport:airport credential:credential];
 
-    if (retry && (!validation || [retry[@"checkedAt"] timeIntervalSinceNow] > -60)) {
+    if (validation) {
+        NSString *validationPath = [retryPath.stringByDeletingLastPathComponent
+            stringByAppendingPathComponent:@"provider.validation.plist"];
+        NSDictionary *previous = [NSDictionary dictionaryWithContentsOfFile:validationPath];
+        NSDate *checkedAt = previous[@"checkedAt"];
+
+        if ([previous[@"credential"] isEqual:credential] &&
+            [checkedAt isKindOfClass:NSDate.class] && checkedAt.timeIntervalSinceNow > -60) {
+            if (error) {
+                *error = [NSError errorWithDomain:DBDefaultsDomain
+                                             code:3
+                                         userInfo:@{
+                                             NSLocalizedDescriptionKey :
+                                                 DBUIString(@"settings.connectionCooldown")
+                                         }];
+            }
+            return NO;
+        }
+        [@{@"credential" : credential, @"checkedAt" : NSDate.date} writeToFile:validationPath
+                                                                    atomically:YES];
+    }
+
+    if (retry && !validation) {
         DBDiagnosticEvent(@"data", @"flight.refresh_skipped", @{
             @"airport" : airport,
             @"state" : @"backoff",
             @"retrySeconds" : @([retry[@"retryAt"] timeIntervalSinceNow])
         });
 
-        if (validation && error) {
-            *error = [NSError
-                errorWithDomain:DBDefaultsDomain
-                           code:429
-                       userInfo:@{
-                           NSLocalizedDescriptionKey : DBUIString(@"settings.connectionCooldown")
-                       }];
-        }
-        return !validation;
+        return YES;
     }
 
     if (!key.length) {
