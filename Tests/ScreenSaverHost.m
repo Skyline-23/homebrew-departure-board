@@ -187,7 +187,7 @@ static BOOL VerifyAPIKeyShortcuts(NSSecureTextField *field) {
                        charactersIgnoringModifiers:@"v"
                                          isARepeat:NO
                                            keyCode:9];
-        BOOL handledPaste = [field performKeyEquivalent:paste];
+        BOOL handledPaste = [field.window performKeyEquivalent:paste];
         passed = handledPaste && [editor.string isEqual:@"fixture-pasted-key"];
 
         if (!passed) {
@@ -205,7 +205,7 @@ static BOOL VerifyAPIKeyShortcuts(NSSecureTextField *field) {
                         charactersIgnoringModifiers:@"a"
                                           isARepeat:NO
                                             keyCode:0];
-        passed &= [field performKeyEquivalent:select] &&
+        passed &= [field.window performKeyEquivalent:select] &&
                   editor.selectedRange.length == editor.string.length;
         [field.window makeFirstResponder:nil];
     } @finally {
