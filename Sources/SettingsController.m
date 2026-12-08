@@ -308,6 +308,9 @@ static NSView *DBSettingsGroup(NSString *heading, NSView *body) {
     lastUpdate.tag = 211;
     lastUpdate.maximumNumberOfLines = 0;
     lastUpdate.lineBreakMode = NSLineBreakByWordWrapping;
+    lastUpdate.preferredMaxLayoutWidth = width - 236;
+    [lastUpdate setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                         forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSString *failureDescription = [LiveFlightStore failureDescriptionForAirport:self.locationCode];
 
     if (failureDescription.length && !self.useSampleData) {
@@ -319,6 +322,10 @@ static NSView *DBSettingsGroup(NSString *heading, NSView *body) {
     check.tag = 212;
     NSTextField *keyNote =
         DBSettingsLabel(DBUIString(keySaved ? @"settings.apiKeySaved" : @"settings.apiKeyMissing"));
+    keyNote.maximumNumberOfLines = 0;
+    keyNote.preferredMaxLayoutWidth = width - 236;
+    [keyNote setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSView *dataGroup = DBSettingsGroup(
         DBUIString(@"settings.groupData"), DBSettingsGrid(@[
             DBSettingsRow(DBUIString(@"settings.data"), source),
