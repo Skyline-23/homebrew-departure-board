@@ -1,9 +1,9 @@
 class DepartureBoard < Formula
   desc "Airport departure boards as a native macOS screen saver"
   homepage "https://github.com/Skyline-23/homebrew-departure-board"
-  url "https://github.com/Skyline-23/homebrew-departure-board/releases/download/v0.7.8/DepartureBoard-0.7.8-source.tar.gz"
-  sha256 "c93c1c663dc0880090afda755258651ed69f721357b7fc0ac9b690f62e959ee4"
-  version "0.7.8"
+  url "https://github.com/Skyline-23/homebrew-departure-board/releases/download/v0.7.9/DepartureBoard-0.7.9-source.tar.gz"
+  sha256 "a32d0f0e236ae9585e2b2d1a9682108230dd6394ee70ff7103b9de42153367ae"
+  version "0.7.9"
   license "MIT"
 
   depends_on macos: :monterey

@@ -1,6 +1,6 @@
 cask "departure-board" do
-  version "0.7.8"
-  sha256 "2c8f8afcf41b0690d845a9de4cb9fd2f8339cccd00b48e134a592760d28dbe41"
+  version "0.7.9"
+  sha256 "936f8cc6c0c741719b1902d3b6b1c965f7513c3de8537f53928d7c839cc5c4b8"
 
   url "https://github.com/Skyline-23/homebrew-departure-board/releases/download/v#{version}/DepartureBoard-#{version}-universal.zip"
   name "Departure Board"
